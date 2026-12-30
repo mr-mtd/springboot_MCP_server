@@ -4,41 +4,56 @@ import io.github.mrmtd.transport.model.CarrierDetails;
 import io.github.mrmtd.transport.model.DelayedShipment;
 import io.github.mrmtd.transport.model.DelayedShipments;
 import io.github.mrmtd.transport.model.LoadStatus;
+import io.github.mrmtd.transport.repo.Attributes;
+import io.github.mrmtd.transport.repo.Tables;
+import io.github.mrmtd.transport.seed.Seeder;
 import io.github.mrmtd.transport.service.TransportService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.dao.DataAccessException;
-import org.springframework.jdbc.core.simple.JdbcClient;
+import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Calls the service methods directly against the seeded database. */
 @SpringBootTest
-class TransportServiceTest extends PostgresTestBase {
+class TransportServiceTest extends DynamoTestBase {
 
     @Autowired
     TransportService tools;
 
-    @Autowired
-    JdbcClient jdbc;
-
     @Test
     void seedLoadedExpectedVolumes() {
-        assertThat(count("transport.carrier")).isEqualTo(50);
-        assertThat(count("transport.load")).isEqualTo(2000);
-        assertThat(count("transport.load_event")).isBetween(12_000L, 14_500L);
+        assertThat(scan(Tables.CARRIER).size()).isEqualTo(50);
+        assertThat(scan(Tables.LOAD).size()).isEqualTo(2000);
+        assertThat(scan(Tables.LOAD_EVENT).size()).isBetween(12_000, 14_500);
     }
 
     @Test
-    void appUserIsReadOnly() {
-        assertThatThrownBy(() -> jdbc.sql("DELETE FROM transport.load_event").update())
-                .isInstanceOf(DataAccessException.class)
-                .hasMessageContaining("read-only transaction");
+    void seedingAgainReplacesTheDataAndRemovesLeftovers() {
+        int before = scan(Tables.LOAD_EVENT).size();
+        DB.putItem(r -> r.tableName(Tables.LOAD_EVENT).item(Attributes.item(
+                "id", 999_999, "load_id", 420, "event_type", "CHECK_CALL", "occurred_at", Instant.now())));
+
+        new Seeder(DB).seed(Instant.now());
+
+        assertThat(scan(Tables.LOAD_EVENT)).noneMatch(e -> Attributes.longValue(e, "id") == 999_999);
+        assertThat(scan(Tables.LOAD_EVENT).size()).isCloseTo(before, org.assertj.core.data.Offset.offset(50));
+    }
+
+    @Test
+    void coordinatesKeepSixDecimals() {
+        LoadStatus status = tools.getLoadStatus(deliveredLoads().getFirst().number());
+
+        assertThat(status.lastEvent().latitude().scale()).isEqualTo(6);
+        assertThat(status.lastEvent().longitude().scale()).isEqualTo(6);
     }
 
     @Test
@@ -55,11 +70,8 @@ class TransportServiceTest extends PostgresTestBase {
 
     @Test
     void getLoadStatusMarksLateDeliveredLoadsLate() {
-        String lateLoad = jdbc.sql("""
-                        SELECT load_number FROM transport.load
-                        WHERE status = 'DELIVERED' AND delivered_at > delivery_scheduled_at + interval '5 hours'
-                        ORDER BY id LIMIT 1""")
-                .query(String.class).single();
+        String lateLoad = deliveredLoads().stream()
+                .filter(l -> l.late().compareTo(Duration.ofHours(5)) > 0).findFirst().orElseThrow().number();
 
         LoadStatus status = tools.getLoadStatus(lateLoad);
 
@@ -177,12 +189,9 @@ class TransportServiceTest extends PostgresTestBase {
     @Test
     void loadsAtOrUnderTheThresholdAreNotLateAnywhere() {
         // The delivered load closest to (but not over) the 2-hour threshold: on time for every tool.
-        String onTime = jdbc.sql("""
-                        SELECT load_number FROM transport.load
-                        WHERE status = 'DELIVERED'
-                          AND delivered_at <= delivery_scheduled_at + interval '2 hours'
-                        ORDER BY delivered_at - delivery_scheduled_at DESC, id LIMIT 1""")
-                .query(String.class).single();
+        String onTime = deliveredLoads().stream()
+                .filter(l -> l.late().compareTo(Duration.ofHours(2)) <= 0)
+                .max(Comparator.comparing(Delivered::late)).orElseThrow().number();
 
         assertThat(tools.getLoadStatus(onTime).late()).isFalse();
         assertThat(tools.findDelayedShipments(0.0, null, null, null, true, 100).shipments())
@@ -195,7 +204,17 @@ class TransportServiceTest extends PostgresTestBase {
                 .allSatisfy(s -> assertThat(s.hoursLate() * 10).isEqualTo(Math.rint(s.hoursLate() * 10)));
     }
 
-    private long count(String table) {
-        return jdbc.sql("SELECT count(*) FROM " + table).query(Long.class).single();
+    private record Delivered(String number, Duration late) {
+    }
+
+    private static List<Delivered> deliveredLoads() {
+        return scan(Tables.LOAD).stream().filter(l -> "DELIVERED".equals(Attributes.string(l, "status")))
+                .map(l -> new Delivered(Attributes.string(l, "load_number"), Duration.between(
+                        Attributes.instant(l, "delivery_scheduled_at"), Attributes.instant(l, "delivered_at"))))
+                .toList();
+    }
+
+    private static List<Map<String, AttributeValue>> scan(String table) {
+        return DB.scanPaginator(r -> r.tableName(table)).items().stream().toList();
     }
 }
