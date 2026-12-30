@@ -5,8 +5,7 @@ Description: DynamoDB tables for the transport MCP server (carrier, load, load_e
 # "transport-dynamodb"), and the tests create the same tables in DynamoDB Local from it.
 # To change a table, edit this file and update the stack; don't edit tables in the console.
 #
-# Fields are the columns of src/main/resources/db/migration/V1__schema.sql, with the same names. DynamoDB declares only
-# key attributes here; docs/dynamodb.md lists the rest. Each index mirrors a Postgres index.
+# DynamoDB declares only key attributes here; docs/dynamodb.md lists every field.
 #
 # Capacity: the always-free tier is 25 read and 25 write units per region, and every index counts.
 # These tables use exactly 25 read and 24 write. Raising anything here can cost money.
@@ -82,8 +81,7 @@ Resources:
           Projection: { ProjectionType: ALL }
           ProvisionedThroughput: { ReadCapacityUnits: 6, WriteCapacityUnits: 7 }
 
-  # Takes the place of the read-only transport_mcp database user: the EC2 instance the MCP server
-  # runs on can read these three tables and nothing else in DynamoDB.
+  # The EC2 instance the MCP server runs on can read these three tables and nothing else in DynamoDB.
   ReadOnlyPolicy:
     Type: AWS::IAM::Policy
     Properties:
