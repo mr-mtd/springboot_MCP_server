@@ -134,9 +134,6 @@ Three DynamoDB tables, sized for the always-free tier. [`docs/dynamodb.md`](docs
 the fields, the indexes, how each tool reads them, and how to create the tables and load or refresh
 the synthetic data.
 
-The move from RDS is tracked in [`docs/dynamodb-migration.md`](docs/dynamodb-migration.md). The old
-SQL in `src/main/resources/db/migration` and `db/roles.sql` is unused, and goes away when RDS does.
-
 ## Running it
 
 ### On your machine
