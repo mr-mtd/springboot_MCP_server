@@ -1,0 +1,107 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: DynamoDB tables for the transport MCP server (carrier, load, load_event) and its read-only access.
+
+# The one definition of the tables. AWS builds them from this file (CloudFormation stack
+# "transport-dynamodb"), and the tests create the same tables in DynamoDB Local from it.
+# To change a table, edit this file and update the stack; don't edit tables in the console.
+#
+# Fields are the columns of src/main/resources/db/migration/V1__schema.sql, with the same names. DynamoDB declares only
+# key attributes here; docs/dynamodb.md lists the rest. Each index mirrors a Postgres index.
+#
+# Capacity: the always-free tier is 25 read and 25 write units per region, and every index counts.
+# These tables use exactly 25 read and 24 write. Raising anything here can cost money.
+
+Resources:
+  CarrierTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: transport.carrier
+      BillingMode: PROVISIONED
+      ProvisionedThroughput: { ReadCapacityUnits: 2, WriteCapacityUnits: 1 }
+      AttributeDefinitions:
+        - { AttributeName: id, AttributeType: N }
+        - { AttributeName: mc_number, AttributeType: S }
+      KeySchema:
+        - { AttributeName: id, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: carrier_mc_number_idx
+          KeySchema:
+            - { AttributeName: mc_number, KeyType: HASH }
+          Projection: { ProjectionType: ALL }
+          ProvisionedThroughput: { ReadCapacityUnits: 1, WriteCapacityUnits: 1 }
+
+  LoadTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: transport.load
+      BillingMode: PROVISIONED
+      ProvisionedThroughput: { ReadCapacityUnits: 1, WriteCapacityUnits: 2 }
+      AttributeDefinitions:
+        - { AttributeName: id, AttributeType: N }
+        - { AttributeName: load_number, AttributeType: S }
+        - { AttributeName: carrier_id, AttributeType: N }
+        - { AttributeName: status, AttributeType: S }
+        - { AttributeName: delivery_scheduled_at, AttributeType: S }
+      KeySchema:
+        - { AttributeName: id, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: load_load_number_idx
+          KeySchema:
+            - { AttributeName: load_number, KeyType: HASH }
+          Projection: { ProjectionType: ALL }
+          ProvisionedThroughput: { ReadCapacityUnits: 2, WriteCapacityUnits: 2 }
+        - IndexName: load_carrier_id_idx
+          KeySchema:
+            - { AttributeName: carrier_id, KeyType: HASH }
+          Projection: { ProjectionType: ALL }
+          ProvisionedThroughput: { ReadCapacityUnits: 3, WriteCapacityUnits: 2 }
+        - IndexName: load_status_delivery_idx
+          KeySchema:
+            - { AttributeName: status, KeyType: HASH }
+            - { AttributeName: delivery_scheduled_at, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+          ProvisionedThroughput: { ReadCapacityUnits: 9, WriteCapacityUnits: 2 }
+
+  LoadEventTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: transport.load_event
+      BillingMode: PROVISIONED
+      ProvisionedThroughput: { ReadCapacityUnits: 1, WriteCapacityUnits: 7 }
+      AttributeDefinitions:
+        - { AttributeName: id, AttributeType: N }
+        - { AttributeName: load_id, AttributeType: N }
+        - { AttributeName: occurred_at, AttributeType: S }
+      KeySchema:
+        - { AttributeName: id, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: load_event_load_time_idx
+          KeySchema:
+            - { AttributeName: load_id, KeyType: HASH }
+            - { AttributeName: occurred_at, KeyType: RANGE }
+          Projection: { ProjectionType: ALL }
+          ProvisionedThroughput: { ReadCapacityUnits: 6, WriteCapacityUnits: 7 }
+
+  # Takes the place of the read-only transport_mcp database user: the EC2 instance the MCP server
+  # runs on can read these three tables and nothing else in DynamoDB.
+  ReadOnlyPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: transport-dynamodb-read
+      Roles: [transport-mcp-ec2]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - dynamodb:GetItem
+              - dynamodb:BatchGetItem
+              - dynamodb:Query
+              - dynamodb:DescribeTable
+            Resource:
+              - 'Fn::GetAtt': [CarrierTable, Arn]
+              - 'Fn::GetAtt': [LoadTable, Arn]
+              - 'Fn::GetAtt': [LoadEventTable, Arn]
+              - 'Fn::Sub': '${CarrierTable.Arn}/index/*'
+              - 'Fn::Sub': '${LoadTable.Arn}/index/*'
+              - 'Fn::Sub': '${LoadEventTable.Arn}/index/*'

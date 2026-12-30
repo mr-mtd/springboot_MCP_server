@@ -14,7 +14,7 @@ import java.util.function.LongSupplier;
 /**
  * A token bucket per caller. Each call takes one token; tokens refill at a steady rate up to the
  * bucket's capacity. So a caller can burst up to {@code capacity} calls, then is held to
- * {@code refillPerSecond}. This protects the small RDS instance (and its 5-connection pool) from one
+ * {@code refillPerSecond}. This protects the free-tier DynamoDB read capacity from one
  * chatty agent looping on a tool.
  */
 @Component

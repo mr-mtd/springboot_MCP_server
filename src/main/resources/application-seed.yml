@@ -1,0 +1,14 @@
+# Load (or refresh) the synthetic data, then exit:
+#   mvn spring-boot:run -Dspring-boot.run.profiles=seed
+#
+# Needs AWS credentials that may write to the tables. The server's own role is read-only.
+spring:
+  main:
+    web-application-type: none
+  ai:
+    mcp:
+      server:
+        enabled: false
+transport:
+  dynamodb:
+    call-timeout: 60s

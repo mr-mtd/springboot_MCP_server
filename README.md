@@ -5,21 +5,19 @@
 ![Spring Boot 4.2](https://img.shields.io/badge/Spring%20Boot-4.2-6DB33F?logo=springboot&logoColor=white)
 ![Spring AI 2.1](https://img.shields.io/badge/Spring%20AI-2.1-6DB33F?logo=spring&logoColor=white)
 ![MCP Streamable HTTP](https://img.shields.io/badge/MCP-Streamable%20HTTP-000000)
-![PostgreSQL 18](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)
-![Amazon RDS](https://img.shields.io/badge/AWS-RDS-527FFF?logo=amazonrds&logoColor=white)
-![Flyway](https://img.shields.io/badge/Flyway-migrations-CC0200?logo=flyway&logoColor=white)
+![Amazon DynamoDB](https://img.shields.io/badge/AWS-DynamoDB-4053D6?logo=amazondynamodb&logoColor=white)
 ![Testcontainers](https://img.shields.io/badge/tested%20with-Testcontainers-291A3F?logo=testcontainers&logoColor=white)
 ![OpenAPI](https://img.shields.io/badge/OpenAPI-Swagger%20UI-85EA2D?logo=swagger&logoColor=black)
 ![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)
 ![Maven](https://img.shields.io/badge/build-Maven-C71A36?logo=apachemaven&logoColor=white)
 
 A Spring Boot [MCP](https://modelcontextprotocol.io) server that exposes read-only tools over a
-synthetic freight database in PostgreSQL: carriers, loads, and load tracking events. It's a
+synthetic freight database in DynamoDB: carriers, loads, and load tracking events. It's a
 learning project.
 
 - Java 21, Spring Boot 4.2, Spring AI 2.1 (`spring-ai-starter-mcp-server-webmvc`)
 - Transport: Streamable HTTP at `POST /mcp`
-- Database: PostgreSQL (Amazon RDS in us-east-2), queried with `JdbcClient`, schema managed by Flyway
+- Database: Amazon DynamoDB in us-east-2, tables defined in CloudFormation: [`docs/dynamodb.md`](docs/dynamodb.md)
 
 ## Architecture
 
@@ -37,15 +35,16 @@ flowchart LR
         tools["TransportTools<br/>@McpTool methods"]
         invoker["ToolInvoker<br/>rate limit, sessions,<br/>logs, metrics"]
         service["TransportService"]
-        repos["LoadRepository<br/>CarrierRepository<br/>(JdbcClient)"]
+        repos["LoadRepository<br/>CarrierRepository<br/>(DynamoDbClient)"]
         actuator["Actuator<br/>health, metrics,<br/>prometheus, mcpsessions"]
     end
 
     subgraph aws["AWS us-east-2"]
-        rds[("RDS PostgreSQL 18<br/>db transport, schema transport<br/>carrier, load, load_event")]
+        ddb[("DynamoDB<br/>transport.carrier, transport.load,<br/>transport.load_event")]
     end
 
-    flyway["Flyway<br/>(migrate profile)"]
+    seeder["Synthetic data<br/>(seed profile)"]
+    cfn["CloudFormation<br/>db/dynamodb/tables.yaml"]
 
     llm -- "Streamable HTTP" --> mcp
     browser --> swagger
@@ -56,13 +55,14 @@ flowchart LR
     rest --> invoker
     invoker --> service
     service --> repos
-    repos -- "TLS verify-full<br/>as transport_mcp (read-only)" --> rds
-    flyway -- "as transport_migrator<br/>(schema owner)" --> rds
+    repos -- "instance role<br/>(read-only)" --> ddb
+    seeder --> ddb
+    cfn -- "creates tables" --> ddb
 ```
 
 The MCP endpoint and the REST API go through the same `ToolInvoker` to the same `TransportService`
-methods, so they return the same data and share the rate limit, logging and metrics. The server only ever connects as the read-only `transport_mcp` user; schema changes
-go through Flyway under a separate profile and user.
+methods, so they return the same data and share the rate limit, logging and metrics. The server's AWS role can only
+read the three tables, so even a buggy tool can't change data.
 
 ## Tools
 
@@ -114,7 +114,7 @@ INFO [/ session=632f0ce5-…] McpSessionRegistry : MCP session closed by client 
 
 Session start, close and expiry are logged. Rate-limited calls log a WARN and unexpected errors log
 an ERROR with the stack trace. Repository queries log their name, row count and duration at DEBUG
-(`LOG_LEVEL=DEBUG`), and any query over 1 s logs a WARN, since the DB user's statement timeout is 5 s.
+(`LOG_LEVEL=DEBUG`), and any query over 1 s logs a WARN, since calls time out after 5 s.
 
 **Metrics** at `/actuator/metrics` and `/actuator/prometheus`:
 
@@ -130,34 +130,21 @@ p95 duration per tool in Prometheus is
 
 ## Database
 
-```
-carrier 1 ──< load 1 ──< load_event
-```
+Three DynamoDB tables, sized for the always-free tier. [`docs/dynamodb.md`](docs/dynamodb.md) covers
+the fields, the indexes, how each tool reads them, and how to create the tables and load or refresh
+the synthetic data.
 
-| File | Run as | Purpose |
-| --- | --- | --- |
-| [`db/roles.sql`](db/roles.sql) | RDS master (`postgres`), once | Creates `transport_migrator` (owns the schema) and `transport_mcp` (read-only, 5 s statement timeout) |
-| [`V1__schema.sql`](src/main/resources/db/migration/V1__schema.sql) | `transport_migrator` | Tables, constraints, indexes |
-| [`V2__seed.sql`](src/main/resources/db/migration/V2__seed.sql) | `transport_migrator` | 50 carriers, 2,000 loads, about 13k events. Same data every run; dates relative to `now()` |
-
-The server connects as **`transport_mcp`**, so even a buggy tool can't change data.
+The move from RDS is tracked in [`docs/dynamodb-migration.md`](docs/dynamodb-migration.md). The old
+SQL in `src/main/resources/db/migration` and `db/roles.sql` is unused, and goes away when RDS does.
 
 ## Running it
 
-### Against RDS
+### On your machine
 
-Download the RDS certificate bundle once:
-
-```bash
-curl -o ~/global-bundle.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
-```
-
-Then start the server as the read-only user:
+Sign in to AWS with an identity that can read the tables, then start the server:
 
 ```bash
-export DB_URL="jdbc:postgresql://transport-db.cps0062uqgpv.us-east-2.rds.amazonaws.com:5432/transport?sslmode=verify-full&sslrootcert=$HOME/global-bundle.pem"
-export DB_USERNAME=transport_mcp
-export DB_PASSWORD='...'        # single quotes, so the shell leaves special characters alone
+aws login --region us-east-2
 mvn spring-boot:run
 ```
 
@@ -166,41 +153,24 @@ The server listens on `http://localhost:8080/mcp`. Swagger UI: `http://localhost
 ### In Docker
 
 The [`Dockerfile`](Dockerfile) is multi-stage: Maven builds the jar, then it runs on a JRE-only image as a
-non-root user. The image already has the RDS certificate bundle at `/app/certs/global-bundle.pem`.
+non-root user.
 
 ```bash
 docker build -t transport-mcp-server .
 
+eval "$(aws configure export-credentials --format env)"
 docker run --rm -p 8080:8080 \
-  -e DB_URL="jdbc:postgresql://transport-db.cps0062uqgpv.us-east-2.rds.amazonaws.com:5432/transport?sslmode=verify-full&sslrootcert=/app/certs/global-bundle.pem" \
-  -e DB_USERNAME=transport_mcp \
-  -e DB_PASSWORD \
+  -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN \
   transport-mcp-server
 ```
 
-`-e DB_PASSWORD` with no value passes through the variable from your shell, so the password isn't
-typed on the command line. Tests aren't run inside the image build (they need Docker themselves);
-CI runs them with `mvn verify` and then checks that the image builds.
+`-e NAME` with no value passes the variable through from your shell. Tests aren't run inside the image
+build (they need Docker themselves); CI runs them with `mvn verify` and then checks that the image builds.
 
 ### On AWS
 
-It runs on a free-tier EC2 instance with no inbound ports, next to RDS. CI publishes the image to
-GHCR. See [`deploy/ec2/README.md`](deploy/ec2/README.md).
-
-### Migrations
-
-The runtime user can't write, so Flyway only runs under the `migrate` profile, as `transport_migrator`:
-
-```bash
-export MIGRATOR_PASSWORD='...'
-mvn spring-boot:run -Dspring-boot.run.profiles=migrate
-```
-
-On the RDS database, where V1 and V2 were run by hand, the first migrate run records a baseline at
-version 2 and changes nothing. New migrations go in `src/main/resources/db/migration` as `V3__...sql`.
-
-To refresh the synthetic data (dates move forward to today), run `V2__seed.sql` again as
-`transport_migrator`. It clears the three tables first.
+It runs on a free-tier EC2 instance with no inbound ports and reads DynamoDB with the instance's role.
+CI publishes the image to GHCR. See [`deploy/ec2/README.md`](deploy/ec2/README.md).
 
 ## Trying the tools
 
@@ -257,14 +227,15 @@ curl -s 'localhost:8080/api/shipments/delayed?originState=TX&limit=3'
 mvn test
 ```
 
-The tests need Docker. They start Postgres 18 with Testcontainers, set it up like RDS (same two
-users, Flyway as `transport_migrator`, app as `transport_mcp`), and then:
+The tests need Docker. They start DynamoDB Local with Testcontainers, create the tables from
+`db/dynamodb/tables.yaml`, load the synthetic data with the real seeder, and then:
 
 - call each tool method directly against the seeded data
 - start the server on a random port and call it with the MCP Java SDK client (`initialize`,
   `tools/list`, `tools/call`), checking `structuredContent`, output schemas and `isError` results
 - call the REST mirror and check its 404/400 mapping and the OpenAPI document
 - check that "late" agrees across all three tools, at the 2-hour boundary too
+- check that the table template stays in the free tier and gives the server read access only
 - check per-session state, the rate limit (MCP tool error and REST 429), and the metrics
 
 GitHub Actions runs `mvn verify` (with these tests) on every push to `main` and `feature/dev` and on
