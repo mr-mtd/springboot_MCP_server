@@ -30,7 +30,7 @@ jobs:
           java-version: '21'
           cache: maven
 
-      # Tests start Postgres 18 with Testcontainers; Docker is already on ubuntu-latest.
+      # Tests start DynamoDB Local with Testcontainers; Docker is already on ubuntu-latest.
       - name: Build and test
         run: mvn -B -ntp verify
 

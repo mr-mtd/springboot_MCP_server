@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "transport.rate-limit.capacity=3",
         "transport.rate-limit.refill-per-second=0.01"})
-class RateLimitTest extends PostgresTestBase {
+class RateLimitTest extends DynamoTestBase {
 
     @LocalServerPort
     int port;

@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** The REST mirror under /api, its error mapping, and the OpenAPI document behind Swagger UI. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class RestApiTest extends PostgresTestBase {
+class RestApiTest extends DynamoTestBase {
 
     @LocalServerPort
     int port;

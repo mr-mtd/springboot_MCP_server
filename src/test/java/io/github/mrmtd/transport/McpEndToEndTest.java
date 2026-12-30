@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * initialize, tools/list, tools/call over Streamable HTTP.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class McpEndToEndTest extends PostgresTestBase {
+class McpEndToEndTest extends DynamoTestBase {
 
     @LocalServerPort
     int port;

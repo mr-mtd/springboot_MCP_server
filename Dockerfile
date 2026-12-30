@@ -15,11 +15,7 @@ RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp -DskipTests package \
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 
-# Amazon RDS CA bundle, so DB_URL can use sslmode=verify-full&sslrootcert=/app/certs/global-bundle.pem
-ADD https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /app/certs/global-bundle.pem
-
-RUN groupadd --system app && useradd --system --gid app app \
-    && chmod 644 /app/certs/global-bundle.pem
+RUN groupadd --system app && useradd --system --gid app app
 COPY --from=build /src/app.jar /app/app.jar
 USER app
 

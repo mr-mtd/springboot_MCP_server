@@ -3,9 +3,10 @@
 #
 # What it does, once, at first boot:
 #   1. installs Docker and adds 1 GB of swap (a t3.micro has 1 GB of RAM)
-#   2. writes /opt/transport-mcp/run.sh, which reads the DB password from SSM Parameter Store
-#      and (re)starts the container
+#   2. writes /opt/transport-mcp/run.sh, which pulls the image and (re)starts the container
 #   3. runs it
+#
+# The container reads DynamoDB with the instance role (docs/dynamodb.md), so there is no password.
 #
 # The container listens on 127.0.0.1:8080 only, so nothing is reachable from outside the instance.
 # Reach it with SSM port forwarding (see deploy/ec2/README.md). Later, an orchestrator container
@@ -33,17 +34,12 @@ cat > /opt/transport-mcp/run.sh <<SCRIPT
 set -euo pipefail
 
 IMAGE=ghcr.io/mr-mtd/transport-mcp-server:main
-DB_URL='jdbc:postgresql://transport-db.cps0062uqgpv.us-east-2.rds.amazonaws.com:5432/transport?sslmode=verify-full&sslrootcert=/app/certs/global-bundle.pem'
-
-# Read at start time, never written to disk. The instance role may read only this parameter.
-DB_PASSWORD=\$(aws ssm get-parameter --region $REGION --name /transport-mcp/db-password --with-decryption --query Parameter.Value --output text)
-export DB_PASSWORD
 
 docker network inspect transport >/dev/null 2>&1 || docker network create transport
 docker pull "\$IMAGE"
 docker rm -f transport-mcp-server >/dev/null 2>&1 || true
 # One line on purpose: inside this unquoted heredoc a trailing backslash would be eaten anyway.
-docker run -d --name transport-mcp-server --network transport --restart unless-stopped -p 127.0.0.1:8080:8080 --memory 600m -e JAVA_TOOL_OPTIONS='-Xmx300m -XX:+UseSerialGC' -e DB_URL="\$DB_URL" -e DB_USERNAME=transport_mcp -e DB_PASSWORD "\$IMAGE"
+docker run -d --name transport-mcp-server --network transport --restart unless-stopped -p 127.0.0.1:8080:8080 --memory 600m -e JAVA_TOOL_OPTIONS='-Xmx300m -XX:+UseSerialGC' -e AWS_REGION=$REGION "\$IMAGE"
 docker image prune -f >/dev/null
 echo "Started \$IMAGE"
 SCRIPT

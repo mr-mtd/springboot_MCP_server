@@ -8,7 +8,7 @@ import java.util.function.ToIntFunction;
 
 /**
  * Times a repository query and logs it: DEBUG for every query (name, rows, duration), WARN when a
- * query is slow. The DB user has a 5 s statement timeout, so a slow warning is an early signal
+ * query is slow. Calls to DynamoDB time out after 5 s, so a slow warning is an early signal
  * before queries start failing.
  */
 final class QueryLog {
@@ -27,7 +27,7 @@ final class QueryLog {
             long ms = (System.nanoTime() - start) / 1_000_000;
             int rows = rowCount.applyAsInt(result);
             if (ms >= SLOW_QUERY_MS) {
-                log.warn("Slow query query={} rows={} durationMs={} (statement timeout is 5s)", query, rows, ms);
+                log.warn("Slow query query={} rows={} durationMs={} (calls time out after 5s)", query, rows, ms);
             } else {
                 log.debug("query={} rows={} durationMs={}", query, rows, ms);
             }
