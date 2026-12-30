@@ -98,7 +98,7 @@ public class LoadRepository {
                 Attributes.string(event, "notes"));
     }
 
-    /** numeric(9,6): DynamoDB drops trailing zeros, so put them back. */
+    /** Always six decimals: DynamoDB drops trailing zeros, so put them back. */
     private static BigDecimal coordinate(Map<String, AttributeValue> event, String name) {
         BigDecimal value = Attributes.decimal(event, name);
         return value == null ? null : value.setScale(6);
