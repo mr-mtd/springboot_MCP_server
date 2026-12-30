@@ -82,6 +82,10 @@ events, with dates relative to now, so run it again when "in transit" loads look
 replaced in place and leftovers deleted. On AWS it takes about half an hour, because writes are
 limited to the free tier.
 
+To finish in a couple of minutes for a few cents, raise the write capacity of `transport.load_event` and
+its index (100 works well) with `aws dynamodb update-table` while it loads. **Set it back to the
+template's values straight after**: AWS charges for reserved capacity every hour, used or not.
+
 ## Run it locally without AWS
 
 ```bash

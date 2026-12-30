@@ -19,8 +19,8 @@ anything; Mason has more than one account.
 
 ## Steps, in order
 
-1. [ ] Deploy the CloudFormation stack.
-2. [ ] Run the `seed` profile. Check the counts: 50 carriers, 2,000 loads, about 13,000 events.
+1. [x] Deploy the CloudFormation stack.
+2. [x] Run the `seed` profile. Loaded 2026-12-30: 50 carriers, 2,000 loads, 13,166 events.
 3. [x] Check that the instance's metadata hop limit is at least 2, or the container can't get the role's credentials. It is 2 (checked 2026-12-30).
 4. [ ] Merge to `feature/dev`, then `main`, which deploys. **Not before 1 to 3:** the health check fails without the tables.
 5. [ ] On the instance, replace `/opt/transport-mcp/run.sh` with the version in `deploy/ec2/user-data.sh`.
